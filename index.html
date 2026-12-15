@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Free Banjo Tuner</title>
+<meta name="claude:search" content="A free microphone-based tuner for 5-string banjo that works in any tuning. Pick a preset like open G, double C or sawmill, or set each string yourself, then pluck and watch the needle. Also plays reference tones. Similar to a chromatic tuner app.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3efe6;--fg:#1f2a22;--muted:#6a7468;--card:#e8e2d3;--line:#cfc7b3;--accent:#2f6b4f;--ok:#2f8f4e;--warn:#b5532a;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16201a;--fg:#ece6d6;--muted:#9aa595;--card:#1f2c24;--line:#33443a;--accent:#7cc79a;--ok:#6fd18f;--warn:#e58a5b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#16201a;--fg:#ece6d6;--muted:#9aa595;--card:#1f2c24;--line:#33443a;--accent:#7cc79a;--ok:#6fd18f;--warn:#e58a5b;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:1.5rem;margin:0 0 4px}
+p.sub{margin:0 0 18px;color:var(--muted);font-size:.95rem}
+button,select{font:inherit;color:inherit}
+.go{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:var(--bg);font-weight:600;font-size:1.05rem;cursor:pointer}
+.go.on{background:var(--card);color:var(--fg);border:1px solid var(--line)}
+.meter{margin:18px 0;padding:18px 16px;background:var(--card);border-radius:16px;text-align:center}
+.note{font-family:Georgia,"Times New Roman",serif;font-size:5rem;line-height:1;min-height:5rem;transition:color .15s}
+.note small{font-size:1.6rem}
+.hz{color:var(--muted);min-height:1.4em;margin-top:4px}
+.track{position:relative;height:14px;margin:18px 4px 8px;border-radius:7px;background:var(--bg);border:1px solid var(--line)}
+.track::before{content:"";position:absolute;left:50%;top:-6px;bottom:-6px;width:2px;background:var(--muted)}
+.zone{position:absolute;left:45%;width:10%;top:0;bottom:0;background:var(--ok);opacity:.25}
+.dot{position:absolute;top:-5px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:var(--muted);left:50%;transition:left .08s linear,background .15s}
+.ends{display:flex;justify-content:space-between;font-size:.8rem;color:var(--muted)}
+.msg{min-height:1.5em;margin-top:10px;font-weight:600}
+.ok{color:var(--ok)}.warn{color:var(--warn)}
+.row{display:flex;gap:8px;align-items:center;margin:10px 0}
+.row label{color:var(--muted);font-size:.9rem}
+select{padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+#preset{flex:1}
+.str{display:flex;align-items:center;gap:8px;padding:10px;margin:8px 0;border-radius:12px;background:var(--card);border:2px solid transparent;cursor:pointer}
+.str.target{border-color:var(--accent)}
+.str.hit{border-color:var(--ok)}
+.str .n{flex:1;font-weight:600}
+.str .n span{display:block;font-weight:400;font-size:.8rem;color:var(--muted)}
+.play{padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.hint{color:var(--muted);font-size:.85rem;margin:6px 0 0}
+.err{color:var(--warn);margin-top:10px;font-size:.95rem}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Banjo tuner</h1>
+<p class="sub">Free, any tuning. Pick a preset or set each string, then pluck.</p>
+
+<button class="go" id="start">Start listening</button>
+<div class="err" id="err" role="alert"></div>
+
+<div class="meter" aria-live="polite">
+  <div class="note" id="note">–</div>
+  <div class="hz" id="hz">Pluck a string</div>
+  <div class="track"><div class="zone"></div><div class="dot" id="dot"></div></div>
+  <div class="ends"><span>Too low</span><span>In tune</span><span>Too high</span></div>
+  <div class="msg" id="msg"></div>
+</div>
+
+<div class="row">
+  <label for="preset">Tuning</label>
+  <select id="preset"></select>
+</div>
+<div class="row">
+  <label for="a4">A4 =</label>
+  <select id="a4"></select>
+  <span class="hint" style="margin:0">Hz</span>
+</div>
+
+<div id="strings"></div>
+<p class="hint">Tap a string to lock the tuner to it, or tap it again to let the tuner pick the closest string on its own. The 5th string is the short high one.</p>
+</main>
+
+<script>
+(function(){
+var NAMES=["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+// display order: 5th, 4th, 3rd, 2nd, 1st string (MIDI numbers)
+var PRESETS=[
+ ["Standard open G (gDGBD)",[67,50,55,59,62]],
+ ["Double C (gCGCD)",[67,48,55,60,62]],
+ ["Sawmill / modal (gDGCD)",[67,50,55,60,62]],
+ ["Open D (f♯DF♯AD)",[66,50,54,57,62]],
+ ["Drop C (gCGBD)",[67,48,55,59,62]],
+ ["Open C (gCGCE)",[67,48,55,60,64]],
+ ["Custom",null]
+];
+var tuning=PRESETS[0][1].slice(), sel=-1, a4=440, ctx=null, an=null, buf=null, stream=null, running=false, hit=-1, sm=null, lastSeen=0;
+var $=function(i){return document.getElementById(i)};
+
+function mname(m){return NAMES[((m%12)+12)%12]}
+function moct(m){return Math.floor(m/12)-1}
+function mfreq(m){return a4*Math.pow(2,(m-69)/12)}
+
+var pre=$("preset");
+PRESETS.forEach(function(p,i){var o=document.createElement("option");o.value=i;o.textContent=p[0];pre.appendChild(o)});
+var a4s=$("a4");
+for(var f=430;f<=450;f++){var o=document.createElement("option");o.value=f;o.textContent=f;if(f===440)o.selected=true;a4s.appendChild(o)}
+a4s.onchange=function(){a4=+a4s.value;renderStrings()};
+pre.onchange=function(){var p=PRESETS[+pre.value][1];if(p){tuning=p.slice();renderStrings()}};
+
+function renderStrings(){
+  var box=$("strings");box.innerHTML="";
+  tuning.forEach(function(m,i){
+    var d=document.createElement("div");
+    d.className="str"+(sel===i?" target":"")+(hit===i?" hit":"");
+    d.id="s"+i;
+    var nums=[5,4,3,2,1];
+    d.innerHTML='<div class="n">String '+nums[i]+'<span>'+mname(m)+moct(m)+' · '+mfreq(m).toFixed(1)+' Hz</span></div>';
+    var ns=document.createElement("select");ns.setAttribute("aria-label","Note for string "+nums[i]);
+    NAMES.forEach(function(n,k){var o=document.createElement("option");o.value=k;o.textContent=n;if(k===((m%12)+12)%12)o.selected=true;ns.appendChild(o)});
+    var os=document.createElement("select");os.setAttribute("aria-label","Octave for string "+nums[i]);
+    for(var oc=2;oc<=5;oc++){var o2=document.createElement("option");o2.value=oc;o2.textContent=oc;if(oc===moct(m))o2.selected=true;os.appendChild(o2)}
+    function upd(){tuning[i]=(+os.value+1)*12+(+ns.value);pre.value=PRESETS.length-1;renderStrings()}
+    ns.onchange=upd;os.onchange=upd;
+    [ns,os].forEach(function(e){e.onclick=function(ev){ev.stopPropagation()}});
+    var pb=document.createElement("button");pb.className="play";pb.textContent="Play";pb.setAttribute("aria-label","Play reference tone for string "+nums[i]);
+    pb.onclick=function(ev){ev.stopPropagation();tone(mfreq(tuning[i]))};
+    d.appendChild(ns);d.appendChild(os);d.appendChild(pb);
+    d.onclick=function(){sel=(sel===i)?-1:i;renderStrings()};
+    box.appendChild(d);
+  });
+}
+
+function ensureCtx(){
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)()}
+  if(ctx.state==="suspended")ctx.resume();
+}
+function tone(freq){
+  try{
+    ensureCtx();
+    var o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;
+    o.type="triangle";o.frequency.value=freq;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35,t+.04);g.gain.exponentialRampToValueAtTime(.001,t+2);
+    o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+2.05);
+  }catch(e){$("err").textContent="Could not play a tone on this device."}
+}
+
+// YIN pitch detection
+function detect(b,sr){
+  var W=2048,tauMax=Math.min(b.length-W,Math.floor(sr/60)),tauMin=Math.floor(sr/1000);
+  var rms=0;for(var i=0;i<b.length;i++)rms+=b[i]*b[i];
+  if(Math.sqrt(rms/b.length)<0.01)return -1;
+  var cm=new Float32Array(tauMax),run=0;cm[0]=1;
+  for(var t=1;t<tauMax;t++){
+    var s=0;for(var j=0;j<W;j++){var d=b[j]-b[j+t];s+=d*d}
+    run+=s;cm[t]=run>0?s*t/run:1;
+  }
+  var est=-1;
+  for(var k=tauMin;k<tauMax-1;k++){
+    if(cm[k]<0.15){while(k+1<tauMax-1&&cm[k+1]<cm[k])k++;est=k;break}
+  }
+  if(est<1)return -1;
+  var a=cm[est-1],bb=cm[est],c=cm[est+1],den=a-2*bb+c,sh=den?(a-c)/(2*den):0;
+  return sr/(est+sh);
+}
+
+function loop(){
+  if(!running)return;
+  an.getFloatTimeDomainData(buf);
+  var f=detect(buf,ctx.sampleRate);
+  var now=performance.now();
+  if(f>0&&f<1200){
+    lastSeen=now;
+    var idx=sel;
+    if(idx<0){var best=1e9;tuning.forEach(function(m,i){var c=Math.abs(1200*Math.log(f/mfreq(m))/Math.LN2);if(c<best){best=c;idx=i}})}
+    var cents=1200*Math.log(f/mfreq(tuning[idx]))/Math.LN2;
+    sm=(sm===null||Math.abs(sm-cents)>40)?cents:sm*.6+cents*.4;
+    show(idx,f,sm);
+  }else if(now-lastSeen>1500){
+    sm=null;
+    if(hit!==-1){hit=-1;renderStrings()}
+    $("dot").style.left="50%";$("dot").style.background="var(--muted)";
+    $("msg").textContent="";$("hz").textContent="Pluck a string";
+  }
+  requestAnimationFrame(loop);
+}
+function show(idx,f,c){
+  var m=tuning[idx],cl=Math.max(-50,Math.min(50,c)),good=Math.abs(c)<=5;
+  $("note").innerHTML=mname(m)+"<small>"+moct(m)+"</small>";
+  $("note").style.color=good?"var(--ok)":"var(--fg)";
+  $("hz").textContent="Hearing "+f.toFixed(1)+" Hz · target "+mfreq(m).toFixed(1)+" Hz · "+(c>0?"+":"")+Math.round(c)+" cents";
+  $("dot").style.left=(50+cl)+"%";
+  $("dot").style.background=good?"var(--ok)":"var(--warn)";
+  var msg=$("msg");
+  if(good){msg.textContent="In tune";msg.className="msg ok"}
+  else if(c<0){msg.textContent="Too low: tighten the string";msg.className="msg warn"}
+  else{msg.textContent="Too high: loosen the string";msg.className="msg warn"}
+  if(hit!==idx){hit=idx;renderStrings()}
+}
+
+$("start").onclick=function(){
+  var btn=$("start");$("err").textContent="";
+  if(running){
+    running=false;if(stream)stream.getTracks().forEach(function(t){t.stop()});
+    btn.textContent="Start listening";btn.className="go";return;
+  }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    $("err").textContent="This browser can’t access a microphone here. Try opening the page in Chrome, Safari or Firefox.";return;
+  }
+  ensureCtx();
+  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).then(function(s){
+    stream=s;
+    an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
+    ctx.createMediaStreamSource(s).connect(an);
+    running=true;btn.textContent="Stop listening";btn.className="go on";loop();
+  }).catch(function(){
+    $("err").textContent="Microphone blocked. Allow microphone access for this page in your browser settings, then tap Start listening again.";
+  });
+};
+
+renderStrings();
+})();
+</script>
+</body>
+</html>
